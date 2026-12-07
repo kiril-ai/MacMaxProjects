@@ -39,9 +39,19 @@ When macOS asks to let VinylPop control **Music**, click **Allow**.
 - **Minus button** (top right) switches to the mini player
 - **X** hides the player. Bring it back, or quit, from the disc icon in the menu bar
 
-## Startup playlist
+## Startup playlist (optional)
 
-On opening, VinylPop starts playing a playlist named **Study**. Create a playlist with that name to use this. Without one, it shows a message and you can pick another by clicking the record.
+VinylPop doesn't start any music on its own. To have it play a playlist each time it opens, run this with your playlist's name:
+
+```sh
+defaults write local.vinylpop playlist "Study"
+```
+
+To turn it off again:
+
+```sh
+defaults delete local.vinylpop playlist
+```
 
 ## Privacy
 

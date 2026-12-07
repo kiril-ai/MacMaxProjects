@@ -595,7 +595,9 @@ final class Popup: NSPanel {
             }
         }
         RunLoop.main.add(ghosting, forMode: .common)
-        player.autoplay("Study")
+        // Off unless chosen: defaults write local.vinylpop playlist "Name"
+        if let name = UserDefaults.standard.string(forKey: "playlist"), !name.isEmpty { player.autoplay(name) }
+        else { player.refresh() }  // show what's already playing, without opening Music
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [player] _ in
             MainActor.assumeIsolated {
                 player.tick()

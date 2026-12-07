@@ -1,0 +1,55 @@
+# VinylPop
+
+A floating record player for Apple Music on your Mac.
+
+<p>
+<img src="screenshots/vinyl.png" width="300" alt="Vinyl mode">
+<img src="screenshots/digital.png" width="300" alt="Digital mode">
+</p>
+<img src="screenshots/mini.png" width="300" alt="Mini player">
+
+## Install
+
+You need macOS 14 (Sonoma) or newer. Open **Terminal** and run:
+
+```sh
+git clone https://github.com/kiril-ai/MacMaxProjects.git
+./MacMaxProjects/VinylPop/install.sh
+```
+
+If macOS asks to install the developer tools, accept, wait for it to finish, then run both lines again.
+
+The installer builds the app, puts it in the `Applications` folder inside your home folder, opens it, and **sets it to open every time you log in**.
+
+When macOS asks to let VinylPop control **Music**, click **Allow**.
+
+## Using it
+
+- **Click the record** to search and pick a playlist
+- **Terminal icon** (top right) switches to black-and-white digital mode
+- **Minus button** (top right) switches to the mini player
+- **X** hides the player. Bring it back, or quit, from the disc icon in the menu bar
+
+## Startup playlist
+
+On opening, VinylPop starts playing a playlist named **Study**. Create a playlist with that name to use this. Without one, it shows a message and you can pick another by clicking the record.
+
+## Privacy
+
+If a song has no artwork on your Mac, VinylPop sends the artist and song title to Apple's iTunes search to find the cover.
+
+## Update
+
+```sh
+cd MacMaxProjects && git pull && ./VinylPop/install.sh
+```
+
+## Uninstall
+
+```sh
+./MacMaxProjects/VinylPop/uninstall.sh
+```
+
+## Trouble?
+
+If it can't see your music, open **System Settings › Privacy & Security › Automation** and turn on **Music** under VinylPop.

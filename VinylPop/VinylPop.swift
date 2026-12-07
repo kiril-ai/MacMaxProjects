@@ -57,22 +57,21 @@ struct Track: Equatable {
     }
 
     func refresh() {
-        guard musicRunning, let r = run("""
+        guard musicRunning else { clear(); return }
+        guard let r = run("""
         tell application "Music"
             if player state is stopped then return {}
             set t to current track
             return {(database ID of t) as text, name of t, artist of t, album of t, duration of t, player position, (player state is playing)}
         end tell
-        """), r.numberOfItems == 7 else {
-            clear()
-            return
-        }
+        """) else { return }  // a passing error: keep showing the last song
+        guard r.numberOfItems == 7 else { clear(); return }
         func s(_ i: Int) -> String { r.atIndex(i)?.stringValue ?? "" }
         func n(_ i: Int) -> Double { r.atIndex(i)?.coerce(toDescriptorType: typeIEEE64BitFloatingPoint)?.doubleValue ?? 0 }
         let new = Track(id: s(1) + s(2) + s(3), title: s(2), artist: s(3), album: s(4), duration: n(5))
         position = n(6)
         setPlaying(r.atIndex(7)?.booleanValue ?? false)
-        if new.id != track.id { track = new; art = nil; loadArt(for: new) }
+        if new.id != track.id { notice = nil; track = new; art = nil; loadArt(for: new) }
     }
 
     private func loadArt(for t: Track) {
@@ -113,10 +112,10 @@ struct Track: Equatable {
 
     // Music can take a few seconds to load its library after opening.
     func autoplay(_ name: String, tries: Int = 5) {
-        if play(playlist: name) || denied || tries <= 1 { return }
+        if play(playlist: name) || denied || tries <= 1 || playing { return }
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            autoplay(name, tries: tries - 1)
+            if !playing { autoplay(name, tries: tries - 1) }
         }
     }
 
@@ -193,17 +192,47 @@ struct AsciiRecord: View {
     let cell: CGFloat
     var arm: Double? = nil  // song progress while the needle is down
 
+    private var side: CGFloat { CGFloat(columns) * cell }
+
     var body: some View {
-        let side = CGFloat(columns) * cell
-        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !player.playing)) { context in
-            let turn = player.angle(at: context.date) * .pi / 180
+        ZStack {
+            if stillPreview { discCanvas(turn: player.angle(at: Date()) * .pi / 180) }
+            else {
+                Spinner(key: "ascii\(columns)",
+                        frames: {
+                            if let made = frameCache[columns] { return made }
+                            let made = (0..<24).compactMap { picture(discCanvas(turn: Double($0) / 24 * .pi)) }
+                            frameCache[columns] = made
+                            return made
+                        },
+                        playing: player.playing, angle: player.angle(at: Date()))
+            }
+            if let arm { armCanvas(arm) }
+        }
+        .frame(width: side, height: side)
+    }
+
+    // Each character is laid out once per drawing, then reused.
+    private func glyphs(_ g: GraphicsContext) -> (String) -> GraphicsContext.ResolvedText {
+        var cache: [String: GraphicsContext.ResolvedText] = [:]
+        return { c in
+            if let hit = cache[c] { return hit }
+            let made = g.resolve(Text(c).font(.system(size: cell * 1.5, weight: .bold, design: .monospaced)).foregroundColor(.white))
+            cache[c] = made
+            return made
+        }
+    }
+
+    private func discCanvas(turn: Double) -> some View {
             Canvas { g, _ in
+                let glyph = glyphs(g)
                 let r = side / 2
                 let rows = Int(side / (cell * 1.35))
                 let rowHeight = side / CGFloat(rows)
                 func put(_ c: String, _ x: CGFloat, _ y: CGFloat, _ opacity: Double) {
-                    g.draw(Text(c).font(.system(size: cell * 1.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white.opacity(opacity)), at: CGPoint(x: x, y: y))
+                    var layer = g
+                    layer.opacity = opacity
+                    layer.draw(glyph(c), at: CGPoint(x: x, y: y))
                 }
                 for row in 0..<rows {
                     for col in 0..<columns {
@@ -223,7 +252,19 @@ struct AsciiRecord: View {
                     }
                 }
                 put("(o)", r, r, 1)
-                if let arm {
+            }
+            .frame(width: side, height: side)
+    }
+
+    private func armCanvas(_ arm: Double) -> some View {
+            Canvas { g, _ in
+                let glyph = glyphs(g)
+                func put(_ c: String, _ x: CGFloat, _ y: CGFloat, _ opacity: Double) {
+                    var layer = g
+                    layer.opacity = opacity
+                    layer.draw(glyph(c), at: CGPoint(x: x, y: y))
+                }
+                do {
                     let from = CGPoint(x: side - cell, y: cell)
                     let to = CGPoint(x: side * (0.93 - 0.12 * arm), y: side * (0.6 + 0.1 * arm))
                     var line = Path(); line.move(to: from); line.addLine(to: to)
@@ -236,8 +277,97 @@ struct AsciiRecord: View {
                     put("[#]", to.x, to.y + cell, 1)
                 }
             }
+            .frame(width: side, height: side)
+    }
+}
+
+struct Spinner: NSViewRepresentable {
+    let key: String
+    let frames: () -> [CGImage]
+    let playing: Bool
+    let angle: Double
+
+    final class Surface: NSView {
+        let disc = CALayer()
+        var key = ""
+        var images: [CGImage] = []
+        var playing = false
+        var angle = 0.0
+        override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layer?.addSublayer(disc) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() { super.layout(); apply() }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); apply() }
+
+        func apply() {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            disc.removeAllAnimations()
+            disc.bounds = CGRect(origin: .zero, size: bounds.size)
+            disc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let turn = angle.truncatingRemainder(dividingBy: 360)
+            if images.count == 1 {
+                disc.contents = images[0]
+                let start = -turn * .pi / 180
+                disc.transform = CATransform3DMakeRotation(start, 0, 0, 1)
+                guard playing else { return }
+                let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                spin.fromValue = start; spin.toValue = start - 2 * .pi
+                spin.duration = 6; spin.repeatCount = .infinity; spin.isRemovedOnCompletion = false
+                disc.add(spin, forKey: "spin")
+            } else if !images.isEmpty {
+                // The digital pattern repeats every half turn (3 seconds).
+                let phase = turn.truncatingRemainder(dividingBy: 180) / 180
+                disc.transform = CATransform3DIdentity
+                disc.contents = images[Int(phase * Double(images.count)) % images.count]
+                guard playing else { return }
+                let flip = CAKeyframeAnimation(keyPath: "contents")
+                flip.values = images; flip.calculationMode = .discrete
+                flip.duration = 3; flip.timeOffset = phase * 3
+                flip.repeatCount = .infinity; flip.isRemovedOnCompletion = false
+                disc.add(flip, forKey: "flip")
+            }
         }
-        .frame(width: side, height: side)
+    }
+
+    func makeNSView(context: Context) -> Surface { Surface(frame: .zero) }
+
+    func updateNSView(_ view: Surface, context: Context) {
+        // Leave a running animation alone unless something actually changed.
+        guard view.key != key || view.playing != playing else { return }
+        if view.key != key { view.images = frames(); view.key = key }
+        view.key = key; view.playing = playing; view.angle = angle
+        view.apply()
+    }
+}
+
+@MainActor func picture(_ view: some View) -> CGImage? {
+    let r = ImageRenderer(content: view)
+    r.scale = 2
+    return r.cgImage
+}
+
+// The digital frames never change, so each size is drawn only once.
+@MainActor var frameCache: [Int: [CGImage]] = [:]
+
+// Preview images are drawn without live layers.
+@MainActor var stillPreview = false
+
+struct VinylDisc: View {
+    @ObservedObject var player: Player
+    var title = "", artist = ""
+    var side: CGFloat = 280
+
+    var body: some View {
+        let record = Record(art: player.art, title: title, artist: artist)
+        if stillPreview {
+            record.rotationEffect(.degrees(player.angle(at: Date()))).scaleEffect(side / 280).frame(width: side, height: side)
+        } else {
+            Spinner(key: "\(title)|\(artist)|\(player.art.map { ObjectIdentifier($0).hashValue } ?? 0)",
+                    frames: { picture(record).map { [$0] } ?? [] },
+                    playing: player.playing, angle: player.angle(at: Date()))
+                .frame(width: side, height: side)
+        }
     }
 }
 
@@ -271,7 +401,7 @@ struct ContentView: View {
 
     private var progress: Double { player.track.duration > 0 ? min(player.position / player.track.duration, 1) : 0 }
 
-    var closeButton: some View { icon("xmark.circle.fill", "Hide") { NSApp.keyWindow?.orderOut(nil) } }
+    var closeButton: some View { icon("xmark.circle.fill", "Hide") { NSApp.windows.first { $0 is Popup }?.orderOut(nil) } }
     var modeButton: some View {
         icon(digital ? "opticaldisc.fill" : "terminal", digital ? "Vinyl mode" : "Digital mode") { digital.toggle() }
     }
@@ -292,13 +422,7 @@ struct ContentView: View {
             HStack(spacing: 12) {
                 Group {
                     if digital { AsciiRecord(player: player, columns: 19, cell: 4.4) }
-                    else {
-                        TimelineView(.animation(paused: !player.playing)) { context in
-                            Record(art: player.art, title: "", artist: "")
-                                .rotationEffect(.degrees(player.angle(at: context.date)))
-                        }
-                        .scaleEffect(0.3).frame(width: 84, height: 84)
-                    }
+                    else { VinylDisc(player: player, side: 84) }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { player.openPicker() }
@@ -368,10 +492,7 @@ struct ContentView: View {
                     AsciiRecord(player: player, columns: 45, cell: 6.2, arm: player.playing ? progress : nil)
                         .frame(width: 280, height: 280)
                 } else {
-                TimelineView(.animation(paused: !player.playing)) { context in
-                    Record(art: player.art, title: player.track.title, artist: player.track.artist)
-                        .rotationEffect(.degrees(player.angle(at: context.date)))
-                }
+                VinylDisc(player: player, title: player.track.title, artist: player.track.artist)
                 // Fixed light glare over the turning disc
                 Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.13), .clear, .clear, .white.opacity(0.09), .clear, .clear], center: .center))
                     .frame(width: 280, height: 280).allowsHitTesting(false)
@@ -520,6 +641,10 @@ struct PlaylistPicker: View {
     }
 }
 
+final class FirstClickHost<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class Popup: NSPanel {
     override var canBecomeKey: Bool { true }
 
@@ -545,7 +670,7 @@ final class Popup: NSPanel {
     var watching = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let host = NSHostingView(rootView: ContentView(player: player))
+        let host = FirstClickHost(rootView: ContentView(player: player))
         panel = Popup(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.contentView = host
@@ -576,7 +701,12 @@ final class Popup: NSPanel {
             let size = host.fittingSize
             guard size.height > 0, size != panel.frame.size else { return }
             let f = panel.frame
-            panel.setFrame(NSRect(x: f.maxX - size.width, y: f.maxY - size.height, width: size.width, height: size.height), display: true)
+            var new = NSRect(x: f.maxX - size.width, y: f.maxY - size.height, width: size.width, height: size.height)
+            if let screen = panel.screen?.visibleFrame {
+                new.origin.x = max(screen.minX, min(new.minX, screen.maxX - new.width))
+                new.origin.y = max(screen.minY, min(new.minY, screen.maxY - new.height))
+            }
+            panel.setFrame(new, display: true)
         }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
             DispatchQueue.main.async { fit() }
@@ -620,6 +750,7 @@ final class Popup: NSPanel {
         // --snapshot <file>: render with sample data, for checking the design.
         let args = CommandLine.arguments
         if args.count == 3, args[1] == "--snapshot" {
+            stillPreview = true
             let p = Player()
             p.track = Track(id: "x", title: "Midnight Sample Song", artist: "The Test Pressings", album: "Side A", duration: 214)
             p.position = 80

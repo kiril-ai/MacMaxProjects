@@ -8,6 +8,14 @@ A floating record player for Apple Music on your Mac.
 </p>
 <img src="screenshots/mini.png" width="300" alt="Mini player">
 
+## Transparency mode
+
+| Control not held | Holding Control |
+|---|---|
+| <img src="screenshots/transparent.png" width="300" alt="Faded player over a document"> | <img src="screenshots/transparent-control.png" width="300" alt="Solid player over a document"> |
+
+*Illustrations rendered over a sample document.*
+
 ## Install
 
 You need macOS 14 (Sonoma) or newer. Open **Terminal** and run:

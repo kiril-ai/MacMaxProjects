@@ -27,6 +27,7 @@ When macOS asks to let VinylPop control **Music**, click **Allow**.
 
 - **Click the record** to search and pick a playlist
 - **Terminal icon** (top right) switches to black-and-white digital mode
+- **Eye icon** (top right) turns on transparency mode: the player fades and clicks go through to whatever is behind it. **Hold Control** to use the player. You can also turn it off from the menu bar icon
 - **Minus button** (top right) switches to the mini player
 - **X** hides the player. Bring it back, or quit, from the disc icon in the menu bar
 

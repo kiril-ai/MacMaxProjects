@@ -245,6 +245,7 @@ struct ContentView: View {
     @ObservedObject var player: Player
     @AppStorage("mini") private var mini = false
     @AppStorage("digital") private var digital = false
+    @AppStorage("ghost") private var ghost = false
 
     private var small: Bool { mini && !player.picking }  // the picker needs the full size
 
@@ -274,6 +275,9 @@ struct ContentView: View {
     var modeButton: some View {
         icon(digital ? "opticaldisc.fill" : "terminal", digital ? "Vinyl mode" : "Digital mode") { digital.toggle() }
     }
+    var ghostButton: some View {
+        icon(ghost ? "eye.fill" : "eye.slash", ghost ? "Turn off transparency (hold Control to click)" : "Transparency mode: clicks pass through. Hold Control to use the player") { ghost.toggle() }
+    }
     var sizeButton: some View {
         icon(mini ? "arrow.up.left.and.arrow.down.right" : "minus.circle.fill", mini ? "Full size" : "Minimize") { mini.toggle() }
     }
@@ -284,7 +288,7 @@ struct ContentView: View {
 
     var compact: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 8) { closeButton; Spacer(); modeButton; sizeButton }
+            HStack(spacing: 8) { closeButton; Spacer(); ghostButton; modeButton; sizeButton }
             HStack(spacing: 12) {
                 Group {
                     if digital { AsciiRecord(player: player, columns: 19, cell: 4.4) }
@@ -357,7 +361,7 @@ struct ContentView: View {
         VStack(spacing: 14) {
             ZStack {
                 Text(digital ? "-/ NOW SPINNING /-" : "NOW SPINNING").font(.system(size: 10, weight: .semibold)).tracking(digital ? 1 : 3).foregroundStyle(.white.opacity(0.5))
-                HStack(spacing: 8) { closeButton; Spacer(); modeButton; sizeButton }
+                HStack(spacing: 8) { closeButton; Spacer(); ghostButton; modeButton; sizeButton }
             }
             ZStack(alignment: .topTrailing) {
                 if digital {
@@ -518,6 +522,20 @@ struct PlaylistPicker: View {
 
 final class Popup: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    // In transparency mode, Control-click must act as a normal click, not a right-click.
+    override func sendEvent(_ e: NSEvent) {
+        if UserDefaults.standard.bool(forKey: "ghost"), e.modifierFlags.contains(.control),
+           [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(e.type),
+           let plain = NSEvent.mouseEvent(with: e.type, location: e.locationInWindow,
+                                          modifierFlags: e.modifierFlags.subtracting(.control),
+                                          timestamp: e.timestamp, windowNumber: e.windowNumber, context: nil,
+                                          eventNumber: e.eventNumber, clickCount: e.clickCount, pressure: e.pressure) {
+            super.sendEvent(plain)
+        } else {
+            super.sendEvent(e)
+        }
+    }
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -547,6 +565,7 @@ final class Popup: NSPanel {
         item.button?.image = NSImage(systemSymbolName: "opticaldisc.fill", accessibilityDescription: "VinylPop")
         let menu = NSMenu()
         menu.addItem(withTitle: "Show / Hide Record Player", action: #selector(toggle), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Transparency Mode On / Off", action: #selector(toggleGhost), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit VinylPop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
@@ -563,6 +582,19 @@ final class Popup: NSPanel {
             DispatchQueue.main.async { fit() }
         }
         player.$picking.sink { _ in DispatchQueue.main.async { fit() } }.store(in: &watching)
+        // Polling the Control key needs no extra permission, unlike watching the keyboard.
+        let ghosting = Timer(timeInterval: 0.08, repeats: true) { [unowned self] _ in
+            MainActor.assumeIsolated {
+                // Stay solid while the playlist picker is open, and don't let go mid-drag.
+                if NSEvent.pressedMouseButtons != 0 { return }
+                let through = UserDefaults.standard.bool(forKey: "ghost") && !player.picking
+                    && !NSEvent.modifierFlags.contains(.control)
+                if panel.ignoresMouseEvents != through { panel.ignoresMouseEvents = through }
+                let alpha: CGFloat = through ? 0.35 : 1
+                if panel.alphaValue != alpha { panel.alphaValue = alpha }
+            }
+        }
+        RunLoop.main.add(ghosting, forMode: .common)
         player.autoplay("Study")
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [player] _ in
             MainActor.assumeIsolated {
@@ -570,6 +602,10 @@ final class Popup: NSPanel {
                 fit()  // message lines change the height too
             }
         }
+    }
+
+    @objc func toggleGhost() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "ghost"), forKey: "ghost")
     }
 
     @objc func toggle() {
